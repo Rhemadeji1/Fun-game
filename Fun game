@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Wingo 1-min Predictor — Last 20 Periods</title>
+<style>
+  :root{
+    --bg:#f6f8fb; --card:#ffffff; --accent:#2b9f6d; --muted:#6b7280; --accent2:#6b46c1;
+    --red:#ef4444; --green:#10b981; --violet:#8b5cf6;
+  }
+  body{margin:0;font-family:Inter,system-ui,Arial;color:#0b1220;background:linear-gradient(180deg,#eaf2ff, #f6f8fb);padding:14px}
+  .wrap{max-width:980px;margin:0 auto}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+  h1{font-size:18px;margin:0}
+  .grid{display:grid;grid-template-columns:1fr 360px;gap:12px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 6px 18px rgba(11,18,32,0.06);border:1px solid rgba(11,18,32,0.03)}
+  textarea{width:100%;min-height:90px;padding:10px;border-radius:8px;border:1px solid rgba(11,18,32,0.06);resize:vertical}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  button{background:var(--accent);color:white;border:none;padding:8px 12px;border-radius:9px;font-weight:600;cursor:pointer}
+  button.ghost{background:transparent;border:1px solid rgba(11,18,32,0.06);color:var(--muted)}
+  .small{font-size:13px;color:var(--muted)}
+  .pred-block{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  .pred-card{padding:8px;border-radius:10px;background:linear-gradient(180deg,#fff,#fbfdff);min-width:160px}
+  .barwrap{width:100%;background:rgba(11,18,32,0.04);height:12px;border-radius:8px;overflow:hidden}
+  .bar{height:100%;transition:width .4s ease}
+  table{width:100%;border-collapse:collapse;margin-top:8px}
+  th,td{padding:8px 6px;text-align:left;border-bottom:1px dashed rgba(11,18,32,0.03);font-size:13px}
+  .numbers{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px}
+  .numbtn{padding:12px;border-radius:12px;text-align:center;font-weight:700;background:linear-gradient(180deg,#fff,#f8fafc);border:1px solid rgba(11,18,32,0.04)}
+  .bigsmall{display:flex;border-radius:18px;overflow:hidden;margin-top:12px}
+  .bigsmall > div{flex:1;padding:12px;text-align:center;font-weight:700}
+  .big {background:linear-gradient(90deg,#f59e0b,#fb923c);color:#fff}
+  .smallc {background:linear-gradient(90deg,#60a5fa,#93c5fd);color:#fff}
+  .disclaimer{margin-top:10px;padding:8px;border-radius:8px;background:rgba(11,18,32,0.03);color:var(--muted);font-size:13px}
+  .legend{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .dot{width:12px;height:12px;border-radius:50%}
+  footer{margin-top:12px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Wingo 1-min Predictor — Last 20 periods</h1>
+    <div class="small">Paste a sequence of period entries (period,number,color) or upload CSV. See predictions below.</div>
+  </header>
+
+  <div class="grid">
+    <!-- LEFT: input + controls + history + predictions -->
+    <div class="card">
+      <div style="font-weight:700">Input historical periods (most recent last)</div>
+      <div class="small" style="margin-top:6px">Format per line: <code>period,number,color</code> e.g. <code>20251004100011003,1,green</code> or just comma/newline separated numbers/colors. Color must be red/green/violet (case-insensitive).</div>
+      <textarea id="rawInput" placeholder="Paste up to many lines. Last 20 rows will be used for prediction (most recent at bottom)."></textarea>
+
+      <div class="row">
+        <button id="loadBtn">Use Last 20 → Predict</button>
+        <button id="demoBtn" class="ghost">Load Demo 20</button>
+        <input id="fileInput" type="file" accept=".csv,text/csv" class="ghost" style="padding:6px;border-radius:8px;border:1px solid rgba(11,18,32,0.06)"/>
+        <button id="clearBtn" class="ghost">Clear</button>
+      </div>
+
+      <div class="disclaimer"><strong>Note:</strong> This predictor is transparent and simple: Markov + marginal frequencies. It displays probabilities and confidence — not guarantees. Increase history length & consistency to improve estimates.</div>
+
+      <hr style="margin:12px 0;border:none;border-top:1px solid rgba(11,18,32,0.04)">
+
+      <div id="predictionArea">
+        <div style="font-weight:700">Predictions</div>
+
+        <div class="pred-block">
+          <div class="pred-card" id="colorPredCard">
+            <div style="font-size:14px;font-weight:700">Color prediction (next period)</div>
+            <div id="colorTop" style="font-size:20px;margin-top:6px"></div>
+            <div id="colorBars" style="margin-top:8px"></div>
+            <div class="small" id="colorCounts" style="margin-top:8px"></div>
+          </div>
+
+          <div class="pred-card" id="numPredCard">
+            <div style="font-size:14px;font-weight:700">Number prediction (Big vs Small)</div>
+            <div id="numTop" style="font-size:20px;margin-top:6px"></div>
+            <div style="margin-top:8px">
+              <div class="small">Probabilities</div>
+              <div style="display:flex;gap:8px;margin-top:6px">
+                <div style="flex:1"><div class="small">Big (5–9)</div><div class="barwrap"><div id="barBig" class="bar" style="background:linear-gradient(90deg,var(--accent),#34d399);width:0%"></div></div></div>
+                <div style="flex:1"><div class="small">Small (0–4)</div><div class="barwrap"><div id="barSmall" class="bar" style="background:linear-gradient(90deg,var(--accent2),#a78bfa);width:0%"></div></div></div>
+              </div>
+            </div>
+            <div class="small" id="numCounts" style="margin-top:8px"></div>
+          </div>
+
+          <div class="pred-card" id="metaCard">
+            <div style="font-size:14px;font-weight:700">Model</div>
+            <div class="small" id="metaText" style="margin-top:6px"></div>
+            <div style="margin-top:8px;font-weight:700">Confidence</div>
+            <div id="confidence" style="font-size:22px;font-weight:800;margin-top:6px"></div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px">
+          <div style="font-weight:700">Controls / Quick buttons</div>
+          <div class="numbers" style="margin-top:8px">
+            <div class="numbtn">0</div><div class="numbtn">1</div><div class="numbtn">2</div><div class="numbtn">3</div><div class="numbtn">4</div>
+            <div class="numbtn">5</div><div class="numbtn">6</div><div class="numbtn">7</div><div class="numbtn">8</div><div class="numbtn">9</div>
+          </div>
+
+          <div class="legend">
+            <div style="display:flex;gap:6px;align-items:center"><div class="dot" style="background:var(--green)"></div><div class="small">Green</div></div>
+            <div style="display:flex;gap:6px;align-items:center"><div class="dot" style="background:var(--violet)"></div><div class="small">Violet</div></div>
+            <div style="display:flex;gap:6px;align-items:center"><div class="dot" style="background:var(--red)"></div><div class="small">Red</div></div>
+          </div>
+
+          <div class="bigsmall" style="margin-top:12px">
+            <div class="big" id="bigBtn">Big</div>
+            <div class="smallc" id="smallBtn">Small</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: history + details -->
+    <div class="card">
+      <div style="font-weight:700">Last periods used (most recent last — up to 20)</div>
+      <div class="small" style="margin-top:6px">You can paste full rows (period,number,color) or just a stream of numbers or colors. The app will try to parse them.</div>
+      <div id="historyTableWrap" style="margin-top:8px;max-height:420px;overflow:auto"></div>
+      <div id="metrics" style="margin-top:10px"></div>
+      <div style="margin-top:10px" class="small">Tip: Ensure consistent color naming (red / green / violet). Numbers should be digits 0–9.</div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="small">This is an experimental predictor — probabilities shown are estimates based on your provided history. No guarantees. Do not rely on it for high-stakes decisions.</div>
+  </footer>
+</div>
+
+<script>
+/* Utility parsing & model code
+   - Parse input lines into rows: {period, number, color}
+   - Use only the most recent 20 rows to build models
+   - Color model: 1st-order Markov P(nextColor | lastColor) + marginal
+   - Number model: treat number categories (0..9); compute P(big) and P(small)
+   - Prediction combines Markov weight alpha (based on N) and marginal
+*/
+function parseRows(raw){
+  const rows = [];
+  const lines = raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  for(const l of lines){
+    // try CSV line with period,number,color
+    const parts = l.split(',').map(p=>p.trim()).filter(Boolean);
+    if(parts.length>=3){
+      const period = parts[0];
+      const num = parts[1].match(/\d/) ? parseInt(parts[1].match(/\d/)[0],10) : null;
+      const color = parts[2].toLowerCase();
+      rows.push({period,num,color,raw:l});
+    } else if(parts.length===2){
+      // maybe number,color
+      const num = parts[0].match(/\d/) ? parseInt(parts[0].match(/\d/)[0],10) : null;
+      const color = parts[1].toLowerCase();
+      rows.push({period:'',num,color,raw:l});
+    } else {
+      // maybe just a sequence like "1 green" or "1,green" already handled, else try tokenizing
+      const sp = l.split(/\s+/);
+      if(sp.length===2 && sp[0].match(/^\d$/)){
+        rows.push({period:'',num:parseInt(sp[0],10),color:sp[1].toLowerCase(),raw:l});
+      } else {
+        // maybe just single token lines (numbers or colors)
+        const tok = l.toLowerCase();
+        if(tok.length===1 && tok.match(/[0-9]/)){
+          rows.push({period:'',num:parseInt(tok,10),color:'' ,raw:l});
+        } else if(['red','green','violet'].includes(tok)){
+          rows.push({period:'',num:null,color:tok,raw:l});
+        } else {
+          // try to extract any digit and any color word
+          const dmatch = l.match(/[0-9]/);
+          const cmatch = l.match(/(red|green|violet)/i);
+          rows.push({period:'',num: dmatch ? parseInt(dmatch[0],10) : null, color: cmatch ? cmatch[0].toLowerCase() : '', raw:l});
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+function takeLastN(rows, n=20){
+  if(rows.length <= n) return rows.slice();
+  return rows.slice(rows.length - n);
+}
+
+function buildColorModel(rows){
+  // compute marginal counts and transitions (from color to next color)
+  const marginal = {};
+  const transitions = {};
+  for(let i=0;i<rows.length;i++){
+    const c = rows[i].color || '';
+    if(c) marginal[c] = (marginal[c]||0) + 1;
+    if(i < rows.length - 1){
+      const a = rows[i].color || '';
+      const b = rows[i+1].color || '';
+      if(a && b){
+        transitions[a] = transitions[a] || {};
+        transitions[a][b] = (transitions[a][b]||0) + 1;
+      }
+    }
+  }
+  // probs
+  const marginalProb = {};
+  const transProb = {};
+  const N = rows.filter(r=>r.color).length;
+  for(const k in marginal) marginalProb[k] = marginal[k] / (N||1);
+  for(const a in transitions){
+    const s = Object.values(transitions[a]).reduce((x,y)=>x+y,0);
+    transProb[a] = {};
+    for(const b in transitions[a]) transProb[a][b] = transitions[a][b]/s;
+  }
+  return {N,marginal, marginalProb, transitions, transProb};
+}
+
+function buildNumberModel(rows){
+  // counts for each digit 0..9 and big vs small
+  const counts = {};
+  let tot=0;
+  let bigCount=0, smallCount=0;
+  for(const r of rows){
+    if(typeof r.num === 'number' && r.num>=0 && r.num<=9){
+      counts[r.num] = (counts[r.num]||0) + 1;
+      tot++;
+      if(r.num >=5) bigCount++; else smallCount++;
+    }
+  }
+  const probNum = {};
+  for(let d=0; d<=9; d++) probNum[d] = (counts[d]||0) / (tot||1);
+  const probBig = bigCount / (tot||1);
+  const probSmall = smallCount / (tot||1);
+  return {tot,counts,probNum,probBig,probSmall};
+}
+
+function predictColor(model, lastColor, alpha){
+  // alpha weight to markov
+  const tokens = Object.keys(model.marginalProb);
+  const scores = {};
+  for(const t of tokens){
+    const pMarg = model.marginalProb[t]||0;
+    const pMark = (lastColor && model.transProb[lastColor] && model.transProb[lastColor][t]) ? model.transProb[lastColor][t] : 0;
+    scores[t] = alpha * pMark + (1-alpha) * pMarg;
+  }
+  // include tokens even if zero: red/green/violet
+  ['red','green','violet'].forEach(k=>{ if(!(k in scores)) scores[k]=0; });
+  // normalize
+  const sum = Object.values(scores).reduce((a,b)=>a+b,0) || 1;
+  for(const k in scores) scores[k] = scores[k]/sum;
+  const sorted = Object.entries(scores).sort((a,b)=>b[1]-a[1]);
+  return {scores,sorted};
+}
+
+function predictBigSmall(numModel, rows, lastNumber, alpha){
+  // Simple approach: if lastNumber exists, compute P(next is big) using transitions of numbers if available
+  // Build transitions of numbers:
+  const transitions = {};
+  for(let i=0;i<rows.length-1;i++){
+    const a = rows[i].num, b = rows[i+1].num;
+    if(typeof a === 'number' && typeof b === 'number'){
+      transitions[a] = transitions[a] || {};
+      transitions[a][b] = (transitions[a][b]||0) + 1;
+    }
+  }
+  // compute trans probabilities from lastNumber
+  let pBigMark = 0;
+  if(typeof lastNumber === 'number' && transitions[lastNumber]){
+    const row = transitions[lastNumber];
+    const s = Object.values(row).reduce((x,y)=>x+y,0);
+    for(const k in row){
+      const digit = parseInt(k,10);
+      if(digit>=5) pBigMark += (row[k]/s);
+    }
+  }
+  // fallback to marginal big probability
+  const pBigMarg = numModel.probBig;
+  // combine
+  const pBig = alpha * pBigMark + (1-alpha) * pBigMarg;
+  const pSmall = 1 - pBig;
+  return {pBig,pSmall,transitions};
+}
+
+function estimateConfidence(N, peak){
+  const base = Math.min(1, Math.log10(N+1) / 3); // ~0 for tiny N, ~1 for large
+  const conf = 0.6 * base + 0.4 * peak;
+  return Math.round(conf*100);
+}
+
+/* UI wiring */
+const rawInput = document.getElementById('rawInput');
+const loadBtn = document.getElementById('loadBtn');
+const demoBtn = document.getElementById('demoBtn');
+const clearBtn = document.getElementById('clearBtn');
+const fileInput = document.getElementById('fileInput');
+
+const colorTop = document.getElementById('colorTop');
+const colorBars = document.getElementById('colorBars');
+const colorCounts = document.getElementById('colorCounts');
+const numTop = document.getElementById('numTop');
+const barBig = document.getElementById('barBig');
+const barSmall = document.getElementById('barSmall');
+const numCounts = document.getElementById('numCounts');
+const metaText = document.getElementById('metaText');
+const confidenceEl = document.getElementById('confidence');
+const historyWrap = document.getElementById('historyTableWrap');
+const metrics = document.getElementById('metrics');
+
+demoBtn.onclick = ()=> {
+  // sample 20 periods (period,id,color). Most recent at bottom.
+  const demoLines = [
+    "20251004100011001,1,green",
+    "20251004100011002,1,green",
+    "20251004100011003,5,violet",
+    "20251004100011004,4,red",
+    "20251004100011005,3,green",
+    "20251004100011006,8,red",
+    "20251004100011007,7,green",
+    "20251004100011008,2,red",
+    "20251004100011009,0,violet",
+    "20251004100011010,6,red",
+    "20251004100011011,9,green",
+    "20251004100011012,1,green",
+    "20251004100011013,4,red",
+    "20251004100011014,5,violet",
+    "20251004100011015,3,green",
+    "20251004100011016,2,red",
+    "20251004100011017,7,green",
+    "20251004100011018,1,green",
+    "20251004100011019,8,red",
+    "20251004100011020,0,violet"
+  ];
+  rawInput.value = demoLines.join("\n");
+};
+
+clearBtn.onclick = ()=> {
+  rawInput.value = "";
+  clearOutput();
+};
+
+fileInput.onchange = (e) => {
+  const f = e.target.files && e.target.files[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    rawInput.value = ev.target.result;
+  };
+  reader.readAsText(f);
+};
+
+function clearOutput(){
+  colorTop.innerHTML = "";
+  colorBars.innerHTML = "";
+  colorCounts.innerHTML = "";
+  numTop.innerHTML = "";
+  barBig.style.width = '0%';
+  barSmall.style.width = '0%';
+  numCounts.innerHTML = "";
+  metaText.innerHTML = "No model trained.";
+  confidenceEl.innerText = "";
+  historyWrap.innerHTML = "";
+  metrics.innerHTML = "";
+}
+
+loadBtn.onclick = ()=> {
+  clearOutput();
+  const parsed = parseRows(rawInput.value);
+  if(parsed.length === 0){
+    alert("Please paste period rows or numbers/colors into the input area.");
+    return;
+  }
+  const rowsAll = parsed;
+  const last20 = takeLastN(rowsAll,20);
+  // show history
+  renderHistory(last20);
+  // Build models
+  const colorModel = buildColorModel(last20);
+  const numberModel = buildNumberModel(last20);
+  const lastRow = last20[last20.length-1] || {};
+  const lastColor = lastRow.color || null;
+  const lastNumber = (typeof lastRow.num === 'number') ? lastRow.num : null;
+  // Choose alpha based on data size (more rows => more weight to Markov/transitions)
+  const alpha = Math.min(0.95, 0.4 + Math.log10(Math.max(1,colorModel.N))/3);
+
+  // Color prediction
+  const colorPred = predictColor(colorModel, lastColor, alpha);
+  const topColor = colorPred.sorted[0];
+  const peakColorProb = topColor ? topColor[1] : 0;
+  // Render color bars
+  colorTop.innerHTML = topColor ? `${topColor[0].toUpperCase()} (${(topColor[1]*100).toFixed(1)}%)` : '—';
+  const keys = ['red','green','violet'];
+  const barsHtml = keys.map(k=>{
+    const p = (colorPred.scores[k]||0);
+    const col = (k==='red')? 'var(--red)' : (k==='green')? 'var(--green)' : 'var(--violet)';
+    return `<div style="margin-top:6px"><div style="font-weight:700;margin-bottom:4px">${k} ${(p*100).toFixed(2)}%</div>
+            <div class="barwrap"><div class="bar" style="width:${(p*100).toFixed(2)}%;background:${col}"></div></div></div>`;
+  }).join('');
+  colorBars.innerHTML = barsHtml;
+  const redCount = colorModel.marginal['red'] || 0;
+  const greenCount = colorModel.marginal['green'] || 0;
+  const violetCount = colorModel.marginal['violet'] || 0;
+  colorCounts.innerHTML = `<div class="small">Counts (last ${last20.length}): Green: ${greenCount} · Red: ${redCount} · Violet: ${violetCount}</div>`;
+
+  // Number prediction
+  const numPred = predictBigSmall(numberModel, last20, lastNumber, alpha);
+  const pBig = numPred.pBig;
+  const pSmall = numPred.pSmall;
+  numTop.innerHTML = `${pBig >= pSmall ? 'Big' : 'Small'} (${(Math.max(pBig,pSmall)*100).toFixed(1)}%)`;
+  barBig.style.width = `${(pBig*100).toFixed(2)}%`;
+  barSmall.style.width = `${(pSmall*100).toFixed(2)}%`;
+  numCounts.innerHTML = `<div class="small">Number counts: ${JSON.stringify(numberModel.counts)} · Big: ${(numberModel.probBig*100).toFixed(1)}% · Small: ${(numberModel.probSmall*100).toFixed(1)}%</div>`;
+
+  // Meta & confidence
+  const confColor = estimateConfidence(colorModel.N, peakColorProb);
+  const peakNum = Math.max(numberModel.probBig, numberModel.probSmall);
+  const confNum = estimateConfidence(numberModel.tot, peakNum);
+  metaText.innerHTML = `Using last ${last20.length} rows · alpha (markov weight)=${alpha.toFixed(2)} · lastColor=${lastColor||'unknown'} · lastNum=${(lastNumber===null)? 'unknown' : lastNumber}`;
+  confidenceEl.innerHTML = `Color: ${confColor}% · Number: ${confNum}%`;
+
+  // Metrics
+  metrics.innerHTML = `<div class="small">Model metrics: colorObs=${colorModel.N} · numberObs=${numberModel.tot} · marked transitions (color)=${Object.keys(colorModel.transitions).length}</div>`;
+
+  // Also render a simple "top 3 color timeline" view
+  renderSimpleCharts(last20, numberModel);
+};
+
+function renderHistory(rows){
+  if(rows.length===0){ historyWrap.innerHTML = '<div class="small">No rows.</div>'; return; }
+  const rowsHtml = ['<table><thead><tr><th>Idx</th><th>Period</th><th>Number</th><th>Color</th></tr></thead><tbody>'];
+  for(let i=0;i<rows.length;i++){
+    const r = rows[i];
+    rowsHtml.push(`<tr><td>${i+1}</td><td>${r.period || ''}</td><td style="font-weight:700">${(typeof r.num==='number')? r.num : ''}</td><td>${r.color || ''}</td></tr>`);
+  }
+  rowsHtml.push('</tbody></table>');
+  historyWrap.innerHTML = rowsHtml.join('');
+}
+
+function renderSimpleCharts(rows, numberModel){
+  // small visual: show last 20 numbers colored by big/small and color
+  // We'll append a compact timeline after history (re-using historyWrap)
+  const tl = document.createElement('div');
+  tl.style.marginTop = '8px';
+  tl.className = 'small';
+  const items = rows.map(r=>{
+    const n = (typeof r.num==='number') ? r.num : '?';
+    const cl = r.color || '';
+    const bg = (n === '?') ? '#ddd' : (n>=5 ? '#fef3c7' : '#dbeafe');
+    const border = (cl==='red') ? '2px solid var(--red)' : (cl==='green') ? '2px solid var(--green)' : (cl==='violet') ? '2px solid var(--violet)' : '1px solid rgba(11,18,32,0.06)';
+    return `<div style="display:inline-block;padding:6px 8px;margin:2px;border-radius:8px;background:${bg};${'border:'+border}">${n}<div style="font-size:10px;color:var(--muted)">${cl||''}</div></div>`;
+  }).join('');
+  tl.innerHTML = `<div style="font-weight:700;margin-bottom:6px">Compact timeline (left → older, right → newest)</div><div>${items}</div>`;
+  // put it below the history table
+  historyWrap.appendChild(tl);
+}
+
+// initialize empty
+clearOutput();
+</script>
+</body>
+</html>
